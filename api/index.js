@@ -31,8 +31,9 @@ const swaggerSpec = {
     '/guests': {
       get: {
         tags: ['guests'],
-        summary: 'Obtener todas las familias',
-        responses: { 
+        summary: 'Obtener familias pendientes de confirmar',
+        description: 'Devuelve solo las familias cuyo status no es "confirmed" (las ya confirmadas se excluyen del listado)',
+        responses: {
           200: { 
             description: 'OK',
             content: {
@@ -146,7 +147,8 @@ app.get('/', (req, res) => {
 
 // API CRUD
 app.get('/guests', (req, res) => {
-  res.json({ data: guests, total: guests.length, limit: guests.length, skip: 0 });
+  const pending = guests.filter(g => g.status !== 'confirmed');
+  res.json({ data: pending, total: pending.length, limit: pending.length, skip: 0 });
 });
 
 app.get('/guests/:id', (req, res) => {
