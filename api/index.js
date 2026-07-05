@@ -22,7 +22,7 @@ const swaggerSpec = {
     description: 'API REST para gestionar invitados, confirmaciones y check-in de una fiesta de XV años'
   },
   servers: [
-    { url: 'https://back-invitacion.vercel.app', description: 'Producción' }
+    { url: 'https://backinvitacionc.vercel.app', description: 'Producción' }
   ],
   tags: [
     { name: 'guests', description: 'Gestión de familias e invitados' }
@@ -107,14 +107,18 @@ const swaggerSpec = {
   }
 };
 
+// Redirect root to Swagger
+app.get('/', (req, res) => {
+  res.redirect('/api-docs/');
+});
+
 // Swagger
 app.get('/api-docs.json', (req, res) => {
   res.json(swaggerSpec);
 });
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(null, {
-  swaggerOptions: {
-    url: '/api-docs.json'
-  }
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+  explorer: true,
+  customSiteTitle: 'API Invitaciones XV'
 }));
 
 // API CRUD
