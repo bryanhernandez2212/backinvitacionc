@@ -1,5 +1,5 @@
 {
-  "name": "back-invitacion",
+  "name": "backinvitacionc",
   "version": "1.0.0",
   "description": "API para gestión de invitados de XV años",
   "main": "api/index.js",
@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "express": "^4.21.1",
-    "swagger-ui-express": "^5.0.1",
     "cors": "^2.8.5"
   }
 }
