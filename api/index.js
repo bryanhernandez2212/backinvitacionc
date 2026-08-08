@@ -55,7 +55,8 @@ const swaggerSpec = {
     { name: 'guests', description: 'Gestión de familias e invitados' },
     { name: 'mesas', description: 'Consulta de mesas y familias asignadas' },
     { name: 'mensajes', description: 'Envío masivo de invitaciones por WhatsApp' },
-    { name: 'amigos', description: 'Confirmación de asistencia de amigos (invitados individuales sin mesa)' }
+    { name: 'amigos', description: 'Confirmación de asistencia de amigos (invitados individuales sin mesa)' },
+    { name: 'resumen', description: 'Conteos y totales para el panel de recepción' }
   ],
   paths: {
     '/guests': {
@@ -185,6 +186,47 @@ const swaggerSpec = {
                         }
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    '/resumen': {
+      get: {
+        tags: ['resumen'],
+        summary: 'Conteo de familias y personas confirmadas, pendientes y faltantes',
+        description: 'Un solo endpoint con los totales para el panel de recepción: familias confirmadas/pendientes, pases invitados vs confirmados (y cuántos faltan), y lo mismo para amigos. Si una familia está confirmada pero no tiene attendingCount capturado, se asume que confirmó todo su count.',
+        responses: {
+          200: {
+            description: 'OK',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    familias: {
+                      type: 'object',
+                      properties: {
+                        total: { type: 'number' },
+                        confirmadas: { type: 'number' },
+                        pendientes: { type: 'number' },
+                        pasesInvitados: { type: 'number' },
+                        pasesConfirmados: { type: 'number' },
+                        pasesFaltantes: { type: 'number' }
+                      }
+                    },
+                    amigos: {
+                      type: 'object',
+                      properties: {
+                        total: { type: 'number' },
+                        confirmados: { type: 'number' },
+                        pendientes: { type: 'number' }
+                      }
+                    },
+                    totalPersonasConfirmadas: { type: 'number' }
                   }
                 }
               }
@@ -505,6 +547,39 @@ app.get('/mesas', (req, res) => {
     return { mesa, familias };
   });
   res.json({ data: mesas });
+});
+
+app.get('/resumen', (req, res) => {
+  const familias = guests.filter(g => g.tipo === 'familia');
+  const amigos = guests.filter(g => g.tipo === 'amigo');
+
+  const familiasConfirmadas = familias.filter(g => g.status === 'confirmed');
+  const familiasPendientes = familias.filter(g => g.status !== 'confirmed');
+  const amigosConfirmados = amigos.filter(g => g.status === 'confirmed');
+  const amigosPendientes = amigos.filter(g => g.status !== 'confirmed');
+
+  const pasesInvitados = familias.reduce((suma, g) => suma + (g.count || 0), 0);
+  const pasesConfirmados = familiasConfirmadas.reduce(
+    (suma, g) => suma + (g.attendingCount != null ? g.attendingCount : g.count),
+    0
+  );
+
+  res.json({
+    familias: {
+      total: familias.length,
+      confirmadas: familiasConfirmadas.length,
+      pendientes: familiasPendientes.length,
+      pasesInvitados,
+      pasesConfirmados,
+      pasesFaltantes: pasesInvitados - pasesConfirmados
+    },
+    amigos: {
+      total: amigos.length,
+      confirmados: amigosConfirmados.length,
+      pendientes: amigosPendientes.length
+    },
+    totalPersonasConfirmadas: pasesConfirmados + amigosConfirmados.length
+  });
 });
 
 app.delete('/guests/:id', (req, res) => {
