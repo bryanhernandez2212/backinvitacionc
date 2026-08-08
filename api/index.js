@@ -8,11 +8,37 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 let guests = [
-  { id: '1', name: 'Familia García', count: 3, table: 1, arrived: false, status: 'confirmed', attendingCount: 3, createdAt: new Date().toISOString() },
-  { id: '2', name: 'Familia López', count: 4, table: 2, arrived: true, status: 'confirmed', attendingCount: 4, createdAt: new Date().toISOString() },
-  { id: '3', name: 'Familia Martínez', count: 2, table: null, arrived: false, status: 'pending', createdAt: new Date().toISOString() }
+  { id: '1', name: 'Familia García', count: 3, table: 1, arrived: false, status: 'confirmed', attendingCount: 3, telefono: '5512345678', tipo: 'familia', createdAt: new Date().toISOString() },
+  { id: '2', name: 'Familia López', count: 4, table: 2, arrived: true, status: 'confirmed', attendingCount: 4, telefono: '5587654321', tipo: 'familia', createdAt: new Date().toISOString() },
+  { id: '3', name: 'Familia Martínez', count: 2, table: null, arrived: false, status: 'pending', telefono: null, tipo: 'familia', createdAt: new Date().toISOString() },
+  { id: '4', name: 'Familia Luna', count: 2, table: null, arrived: false, status: 'pending', telefono: '9671636739', tipo: 'familia', createdAt: new Date().toISOString() }
 ];
-let nextId = 4;
+let nextId = 5;
+const TOTAL_MESAS = 24;
+
+const TWILIO_ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID;
+const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN;
+const TWILIO_WHATSAPP_FROM = process.env.TWILIO_WHATSAPP_FROM; // ej. 'whatsapp:+14155238886'
+const INVITATION_LINK = process.env.INVITATION_LINK;
+
+function toWhatsAppNumber(telefono) {
+  const conCodigoPais = telefono.startsWith('+') ? telefono : `+52${telefono.replace(/\D/g, '')}`;
+  return `whatsapp:${conCodigoPais}`;
+}
+
+function buildWhatsAppLink(guest) {
+  if (!guest.telefono) return null;
+  const digitos = guest.telefono.startsWith('+')
+    ? guest.telefono.slice(1).replace(/\D/g, '')
+    : `52${guest.telefono.replace(/\D/g, '')}`;
+  const mensaje = `¡Hola ${guest.name}! Están invitados a los XV años.` +
+    (INVITATION_LINK ? ` Aquí está tu invitación: ${INVITATION_LINK}` : '');
+  return `https://wa.me/${digitos}?text=${encodeURIComponent(mensaje)}`;
+}
+
+function withWhatsAppLink(guest) {
+  return { ...guest, whatsappLink: buildWhatsAppLink(guest) };
+}
 
 const swaggerSpec = {
   openapi: '3.0.0',
@@ -25,7 +51,10 @@ const swaggerSpec = {
     { url: 'https://backinvitacionc.vercel.app', description: 'Producción' }
   ],
   tags: [
-    { name: 'guests', description: 'Gestión de familias e invitados' }
+    { name: 'guests', description: 'Gestión de familias e invitados' },
+    { name: 'mesas', description: 'Consulta de mesas y familias asignadas' },
+    { name: 'mensajes', description: 'Envío masivo de invitaciones por WhatsApp' },
+    { name: 'amigos', description: 'Confirmación de asistencia de amigos (invitados individuales sin mesa)' }
   ],
   paths: {
     '/guests': {
@@ -34,7 +63,7 @@ const swaggerSpec = {
         summary: 'Obtener familias pendientes de confirmar',
         description: 'Devuelve solo las familias cuyo status no es "confirmed" (las ya confirmadas se excluyen del listado)',
         responses: {
-          200: { 
+          200: {
             description: 'OK',
             content: {
               'application/json': {
@@ -49,7 +78,7 @@ const swaggerSpec = {
                 }
               }
             }
-          } 
+          }
         }
       },
       post: {
@@ -65,13 +94,171 @@ const swaggerSpec = {
                 properties: {
                   name: { type: 'string' },
                   count: { type: 'number' },
-                  table: { type: 'number' }
+                  table: { type: 'number', minimum: 1, maximum: 24, description: 'Número de mesa asignada (1-24)' },
+                  telefono: { type: 'string', description: 'Teléfono de contacto para el envío del link de invitación por mensaje masivo' }
                 }
               }
             }
           }
         },
-        responses: { 201: { description: 'Creado' } }
+        responses: {
+          201: { description: 'Creado' },
+          400: { description: 'table fuera de rango (debe ser 1-24)' }
+        }
+      }
+    },
+    '/guests/enviar-invitaciones': {
+      post: {
+        tags: ['mensajes'],
+        summary: 'Enviar por WhatsApp el link de invitación a todas las familias con teléfono registrado',
+        description: 'Envía el mismo link de invitación (variable de entorno INVITATION_LINK) vía WhatsApp (Twilio) a cada familia que tenga telefono. Requiere las variables de entorno TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM e INVITATION_LINK configuradas.',
+        responses: {
+          200: {
+            description: 'Resumen del envío',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    total: { type: 'number' },
+                    enviados: { type: 'number' },
+                    fallidos: { type: 'number' },
+                    resultados: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          id: { type: 'string' },
+                          name: { type: 'string' },
+                          telefono: { type: 'string' },
+                          status: { type: 'string', enum: ['enviado', 'error'] },
+                          error: { type: 'string' }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          500: { description: 'Faltan variables de entorno de Twilio/INVITATION_LINK' }
+        }
+      }
+    },
+    '/mesas': {
+      get: {
+        tags: ['mesas'],
+        summary: 'Listar las 24 mesas con las familias asignadas',
+        description: 'Devuelve las 24 mesas fijas del salón; cada una incluye las familias (nombre y pases) asignadas mediante el campo table de cada invitado',
+        responses: {
+          200: {
+            description: 'OK',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    data: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          mesa: { type: 'number' },
+                          familias: {
+                            type: 'array',
+                            items: {
+                              type: 'object',
+                              properties: {
+                                id: { type: 'string' },
+                                name: { type: 'string' },
+                                pases: { type: 'number' }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    '/amigos': {
+      post: {
+        tags: ['amigos'],
+        summary: 'Registrar el contacto de un amigo (uso de recepción) para poder enviarle la invitación',
+        description: 'Alta de una persona que no pertenece a ninguna familia invitada, con su teléfono, para poder mandarle el link de invitación por WhatsApp. Queda con count=1, table=null y status="pending" (todavía no ha confirmado asistencia). No confunder con POST /amigos/confirmar, que es el que usa el invitado para decir que sí va a venir.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name', 'telefono'],
+                properties: {
+                  name: { type: 'string' },
+                  telefono: { type: 'string', description: 'Teléfono de contacto para poder enviarle el link de invitación' }
+                }
+              }
+            }
+          }
+        },
+        responses: {
+          201: { description: 'Registrado' },
+          400: { description: 'name o telefono faltante' }
+        }
+      },
+      get: {
+        tags: ['amigos'],
+        summary: 'Listar amigos (contactos registrados y/o confirmados)',
+        description: 'Usa ?status=confirmed para ver únicamente quiénes van a llegar, o ?status=pending para ver a quiénes solo se les ha registrado el contacto pero no han confirmado.',
+        parameters: [
+          { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['pending', 'confirmed'] } }
+        ],
+        responses: {
+          200: {
+            description: 'OK',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    data: { type: 'array', items: { type: 'object' } },
+                    total: { type: 'number' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    '/amigos/confirmar': {
+      post: {
+        tags: ['amigos'],
+        summary: 'El invitado confirma que sí asistirá (botón "Soy amigo/a" de la invitación)',
+        description: 'Endpoint público para que un amigo confirme su propia asistencia con solo su nombre. Crea un registro independiente y ya confirmado (count=1, table=null, status="confirmed", attendingCount=1) sin buscar ni enlazarlo con contactos registrados previamente vía POST /amigos. Si la persona responde que no va a asistir, no hay que llamar a nada.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name'],
+                properties: {
+                  name: { type: 'string' }
+                }
+              }
+            }
+          }
+        },
+        responses: {
+          201: { description: 'Confirmado' },
+          400: { description: 'name es requerido' }
+        }
       }
     },
     '/guests/{id}': {
@@ -110,6 +297,14 @@ const swaggerSpec = {
 
 // Swagger UI CDN version
 app.get('/', (req, res) => {
+  const currentServer = `${req.protocol}://${req.get('host')}`;
+  const specParaEsteServidor = {
+    ...swaggerSpec,
+    servers: [
+      { url: currentServer, description: 'Este servidor' },
+      ...swaggerSpec.servers
+    ]
+  };
   res.send(`
 <!DOCTYPE html>
 <html lang="es">
@@ -130,7 +325,7 @@ app.get('/', (req, res) => {
   <script>
     window.onload = function() {
       SwaggerUIBundle({
-        spec: ${JSON.stringify(swaggerSpec)},
+        spec: ${JSON.stringify(specParaEsteServidor)},
         dom_id: '#swagger-ui',
         presets: [
           SwaggerUIBundle.presets.apis,
@@ -147,39 +342,154 @@ app.get('/', (req, res) => {
 
 // API CRUD
 app.get('/guests', (req, res) => {
-  const pending = guests.filter(g => g.status !== 'confirmed');
+  const pending = guests.filter(g => g.status !== 'confirmed').map(withWhatsAppLink);
   res.json({ data: pending, total: pending.length, limit: pending.length, skip: 0 });
 });
 
 app.get('/guests/:id', (req, res) => {
   const guest = guests.find(g => g.id === req.params.id);
   if (!guest) return res.status(404).json({ error: 'Not found' });
-  res.json(guest);
+  res.json(withWhatsAppLink(guest));
 });
 
 app.post('/guests', (req, res) => {
+  const tableProvided = req.body.table !== undefined && req.body.table !== null && req.body.table !== '';
+  const table = tableProvided ? parseInt(req.body.table) : null;
+  if (tableProvided && (!Number.isInteger(table) || table < 1 || table > TOTAL_MESAS)) {
+    return res.status(400).json({ error: `table debe ser un número entero entre 1 y ${TOTAL_MESAS}` });
+  }
   const guest = {
     id: String(nextId++),
     name: req.body.name,
     count: parseInt(req.body.count),
-    table: req.body.table ? parseInt(req.body.table) : null,
+    table,
     arrived: false,
     status: req.body.status || 'pending',
     attendingCount: req.body.attendingCount || null,
+    telefono: req.body.telefono || null,
+    tipo: 'familia',
     createdAt: new Date().toISOString()
   };
   guests.push(guest);
-  res.status(201).json(guest);
+  res.status(201).json(withWhatsAppLink(guest));
+});
+
+app.post('/amigos', (req, res) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const telefono = typeof req.body.telefono === 'string' ? req.body.telefono.trim() : '';
+  if (!name) {
+    return res.status(400).json({ error: 'name es requerido' });
+  }
+  if (!telefono) {
+    return res.status(400).json({ error: 'telefono es requerido' });
+  }
+  const amigo = {
+    id: String(nextId++),
+    name,
+    count: 1,
+    table: null,
+    arrived: false,
+    status: 'pending',
+    attendingCount: null,
+    telefono,
+    tipo: 'amigo',
+    createdAt: new Date().toISOString()
+  };
+  guests.push(amigo);
+  res.status(201).json(withWhatsAppLink(amigo));
+});
+
+app.post('/amigos/confirmar', (req, res) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  if (!name) {
+    return res.status(400).json({ error: 'name es requerido' });
+  }
+  const amigo = {
+    id: String(nextId++),
+    name,
+    count: 1,
+    table: null,
+    arrived: false,
+    status: 'confirmed',
+    attendingCount: 1,
+    telefono: null,
+    tipo: 'amigo',
+    createdAt: new Date().toISOString()
+  };
+  guests.push(amigo);
+  res.status(201).json(amigo);
+});
+
+app.get('/amigos', (req, res) => {
+  let amigos = guests.filter(g => g.tipo === 'amigo');
+  if (req.query.status) {
+    amigos = amigos.filter(g => g.status === req.query.status);
+  }
+  res.json({ data: amigos.map(withWhatsAppLink), total: amigos.length });
+});
+
+app.post('/guests/enviar-invitaciones', async (req, res) => {
+  if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_WHATSAPP_FROM || !INVITATION_LINK) {
+    return res.status(500).json({
+      error: 'Faltan variables de entorno: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM, INVITATION_LINK'
+    });
+  }
+
+  const destinatarios = guests.filter(g => g.telefono);
+  const auth = Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString('base64');
+
+  const resultados = await Promise.all(destinatarios.map(async (g) => {
+    const body = new URLSearchParams({
+      From: TWILIO_WHATSAPP_FROM,
+      To: toWhatsAppNumber(g.telefono),
+      Body: `¡Hola ${g.name}! Están invitados a los XV años. Aquí está tu invitación: ${INVITATION_LINK}`
+    });
+    try {
+      const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.message || 'Error de Twilio');
+      return { id: g.id, name: g.name, telefono: g.telefono, status: 'enviado' };
+    } catch (err) {
+      return { id: g.id, name: g.name, telefono: g.telefono, status: 'error', error: err.message };
+    }
+  }));
+
+  const enviados = resultados.filter(r => r.status === 'enviado').length;
+  res.json({ total: resultados.length, enviados, fallidos: resultados.length - enviados, resultados });
 });
 
 app.patch('/guests/:id', (req, res) => {
   const index = guests.findIndex(g => g.id === req.params.id);
   if (index === -1) return res.status(404).json({ error: 'Not found' });
+  if (req.body.table !== undefined && req.body.table !== null && req.body.table !== '') {
+    const table = parseInt(req.body.table);
+    if (!Number.isInteger(table) || table < 1 || table > TOTAL_MESAS) {
+      return res.status(400).json({ error: `table debe ser un número entero entre 1 y ${TOTAL_MESAS}` });
+    }
+  }
   guests[index] = { ...guests[index], ...req.body };
   if (req.body.count !== undefined) guests[index].count = parseInt(req.body.count);
   if (req.body.table !== undefined) guests[index].table = req.body.table ? parseInt(req.body.table) : null;
   guests[index].updatedAt = new Date().toISOString();
-  res.json(guests[index]);
+  res.json(withWhatsAppLink(guests[index]));
+});
+
+app.get('/mesas', (req, res) => {
+  const mesas = Array.from({ length: TOTAL_MESAS }, (_, i) => {
+    const mesa = i + 1;
+    const familias = guests
+      .filter(g => g.table === mesa)
+      .map(g => ({ id: g.id, name: g.name, pases: g.count }));
+    return { mesa, familias };
+  });
+  res.json({ data: mesas });
 });
 
 app.delete('/guests/:id', (req, res) => {
@@ -188,5 +498,10 @@ app.delete('/guests/:id', (req, res) => {
   const deleted = guests.splice(index, 1)[0];
   res.json(deleted);
 });
+
+if (require.main === module) {
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, () => console.log(`Servidor corriendo en http://localhost:${PORT}`));
+}
 
 module.exports = app;
