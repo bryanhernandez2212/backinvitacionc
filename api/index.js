@@ -1,6 +1,8 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const { initializeApp, cert } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
 
 const app = express();
 app.set('trust proxy', true);
@@ -8,13 +10,29 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-let guests = [
-  { id: '1', name: 'Familia García', count: 3, table: 1, arrived: false, status: 'confirmed', attendingCount: 3, telefono: '5512345678', tipo: 'familia', createdAt: new Date().toISOString() },
-  { id: '2', name: 'Familia López', count: 4, table: 2, arrived: true, status: 'confirmed', attendingCount: 4, telefono: '5587654321', tipo: 'familia', createdAt: new Date().toISOString() },
-  { id: '3', name: 'Familia Martínez', count: 2, table: null, arrived: false, status: 'pending', telefono: null, tipo: 'familia', createdAt: new Date().toISOString() },
-  { id: '4', name: 'Familia Luna', count: 2, table: null, arrived: false, status: 'pending', telefono: '9671636739', tipo: 'familia', createdAt: new Date().toISOString() }
-];
-let nextId = 5;
+const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+initializeApp({ credential: cert(serviceAccount) });
+const db = getFirestore();
+const guestsCollection = db.collection('guests');
+
+async function getAllGuests() {
+  const snap = await guestsCollection.get();
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+
+async function getGuestById(id) {
+  const doc = await guestsCollection.doc(id).get();
+  return doc.exists ? { id: doc.id, ...doc.data() } : null;
+}
+
+const withErrorHandling = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
 const TOTAL_MESAS = 24;
 
 const TWILIO_ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID;
@@ -390,33 +408,33 @@ app.get('/', (req, res) => {
 });
 
 // API CRUD
-app.get('/guests', (req, res) => {
+app.get('/guests', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
   let resultado;
   if (req.query.status === 'confirmed') {
-    resultado = guests.filter(g => g.status === 'confirmed');
+    resultado = all.filter(g => g.status === 'confirmed');
   } else if (req.query.status === 'all') {
-    resultado = guests;
+    resultado = all;
   } else {
-    resultado = guests.filter(g => g.status !== 'confirmed');
+    resultado = all.filter(g => g.status !== 'confirmed');
   }
   const data = resultado.map(withWhatsAppLink);
   res.json({ data, total: data.length, limit: data.length, skip: 0 });
-});
+}));
 
-app.get('/guests/:id', (req, res) => {
-  const guest = guests.find(g => g.id === req.params.id);
+app.get('/guests/:id', withErrorHandling(async (req, res) => {
+  const guest = await getGuestById(req.params.id);
   if (!guest) return res.status(404).json({ error: 'Not found' });
   res.json(withWhatsAppLink(guest));
-});
+}));
 
-app.post('/guests', (req, res) => {
+app.post('/guests', withErrorHandling(async (req, res) => {
   const tableProvided = req.body.table !== undefined && req.body.table !== null && req.body.table !== '';
   const table = tableProvided ? parseInt(req.body.table) : null;
   if (tableProvided && (!Number.isInteger(table) || table < 1 || table > TOTAL_MESAS)) {
     return res.status(400).json({ error: `table debe ser un número entero entre 1 y ${TOTAL_MESAS}` });
   }
   const guest = {
-    id: String(nextId++),
     name: req.body.name,
     count: parseInt(req.body.count),
     table,
@@ -427,11 +445,11 @@ app.post('/guests', (req, res) => {
     tipo: 'familia',
     createdAt: new Date().toISOString()
   };
-  guests.push(guest);
-  res.status(201).json(withWhatsAppLink(guest));
-});
+  const docRef = await guestsCollection.add(guest);
+  res.status(201).json(withWhatsAppLink({ id: docRef.id, ...guest }));
+}));
 
-app.post('/amigos', (req, res) => {
+app.post('/amigos', withErrorHandling(async (req, res) => {
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
   const telefono = typeof req.body.telefono === 'string' ? req.body.telefono.trim() : '';
   if (!name) {
@@ -441,7 +459,6 @@ app.post('/amigos', (req, res) => {
     return res.status(400).json({ error: 'telefono es requerido' });
   }
   const amigo = {
-    id: String(nextId++),
     name,
     count: 1,
     table: null,
@@ -452,17 +469,16 @@ app.post('/amigos', (req, res) => {
     tipo: 'amigo',
     createdAt: new Date().toISOString()
   };
-  guests.push(amigo);
-  res.status(201).json(withWhatsAppLink(amigo));
-});
+  const docRef = await guestsCollection.add(amigo);
+  res.status(201).json(withWhatsAppLink({ id: docRef.id, ...amigo }));
+}));
 
-app.post('/amigos/confirmar', (req, res) => {
+app.post('/amigos/confirmar', withErrorHandling(async (req, res) => {
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
   if (!name) {
     return res.status(400).json({ error: 'name es requerido' });
   }
   const amigo = {
-    id: String(nextId++),
     name,
     count: 1,
     table: null,
@@ -473,26 +489,28 @@ app.post('/amigos/confirmar', (req, res) => {
     tipo: 'amigo',
     createdAt: new Date().toISOString()
   };
-  guests.push(amigo);
-  res.status(201).json(amigo);
-});
+  const docRef = await guestsCollection.add(amigo);
+  res.status(201).json({ id: docRef.id, ...amigo });
+}));
 
-app.get('/amigos', (req, res) => {
-  let amigos = guests.filter(g => g.tipo === 'amigo');
+app.get('/amigos', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
+  let amigos = all.filter(g => g.tipo === 'amigo');
   if (req.query.status) {
     amigos = amigos.filter(g => g.status === req.query.status);
   }
   res.json({ data: amigos.map(withWhatsAppLink), total: amigos.length });
-});
+}));
 
-app.post('/guests/enviar-invitaciones', async (req, res) => {
+app.post('/guests/enviar-invitaciones', withErrorHandling(async (req, res) => {
   if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_WHATSAPP_FROM || !INVITATION_LINK) {
     return res.status(500).json({
       error: 'Faltan variables de entorno: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM, INVITATION_LINK'
     });
   }
 
-  const destinatarios = guests.filter(g => g.telefono);
+  const all = await getAllGuests();
+  const destinatarios = all.filter(g => g.telefono);
   const auth = Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString('base64');
 
   const resultados = await Promise.all(destinatarios.map(async (g) => {
@@ -520,38 +538,43 @@ app.post('/guests/enviar-invitaciones', async (req, res) => {
 
   const enviados = resultados.filter(r => r.status === 'enviado').length;
   res.json({ total: resultados.length, enviados, fallidos: resultados.length - enviados, resultados });
-});
+}));
 
-app.patch('/guests/:id', (req, res) => {
-  const index = guests.findIndex(g => g.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: 'Not found' });
+app.patch('/guests/:id', withErrorHandling(async (req, res) => {
+  const docRef = guestsCollection.doc(req.params.id);
+  const doc = await docRef.get();
+  if (!doc.exists) return res.status(404).json({ error: 'Not found' });
   if (req.body.table !== undefined && req.body.table !== null && req.body.table !== '') {
     const table = parseInt(req.body.table);
     if (!Number.isInteger(table) || table < 1 || table > TOTAL_MESAS) {
       return res.status(400).json({ error: `table debe ser un número entero entre 1 y ${TOTAL_MESAS}` });
     }
   }
-  guests[index] = { ...guests[index], ...req.body };
-  if (req.body.count !== undefined) guests[index].count = parseInt(req.body.count);
-  if (req.body.table !== undefined) guests[index].table = req.body.table ? parseInt(req.body.table) : null;
-  guests[index].updatedAt = new Date().toISOString();
-  res.json(withWhatsAppLink(guests[index]));
-});
+  const updates = { ...req.body };
+  if (req.body.count !== undefined) updates.count = parseInt(req.body.count);
+  if (req.body.table !== undefined) updates.table = req.body.table ? parseInt(req.body.table) : null;
+  updates.updatedAt = new Date().toISOString();
+  await docRef.update(updates);
+  const updatedDoc = await docRef.get();
+  res.json(withWhatsAppLink({ id: updatedDoc.id, ...updatedDoc.data() }));
+}));
 
-app.get('/mesas', (req, res) => {
+app.get('/mesas', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
   const mesas = Array.from({ length: TOTAL_MESAS }, (_, i) => {
     const mesa = i + 1;
-    const familias = guests
+    const familias = all
       .filter(g => g.table === mesa)
       .map(g => ({ id: g.id, name: g.name, pases: g.count, confirmados: g.attendingCount, status: g.status, arrived: g.arrived }));
     return { mesa, familias };
   });
   res.json({ data: mesas });
-});
+}));
 
-app.get('/resumen', (req, res) => {
-  const familias = guests.filter(g => g.tipo === 'familia');
-  const amigos = guests.filter(g => g.tipo === 'amigo');
+app.get('/resumen', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
+  const familias = all.filter(g => g.tipo === 'familia');
+  const amigos = all.filter(g => g.tipo === 'amigo');
 
   const familiasConfirmadas = familias.filter(g => g.status === 'confirmed');
   const familiasPendientes = familias.filter(g => g.status !== 'confirmed');
@@ -580,14 +603,16 @@ app.get('/resumen', (req, res) => {
     },
     totalPersonasConfirmadas: pasesConfirmados + amigosConfirmados.length
   });
-});
+}));
 
-app.delete('/guests/:id', (req, res) => {
-  const index = guests.findIndex(g => g.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: 'Not found' });
-  const deleted = guests.splice(index, 1)[0];
+app.delete('/guests/:id', withErrorHandling(async (req, res) => {
+  const docRef = guestsCollection.doc(req.params.id);
+  const doc = await docRef.get();
+  if (!doc.exists) return res.status(404).json({ error: 'Not found' });
+  const deleted = { id: doc.id, ...doc.data() };
+  await docRef.delete();
   res.json(deleted);
-});
+}));
 
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;

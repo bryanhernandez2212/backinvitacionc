@@ -8,7 +8,9 @@
     "dev": "node --env-file-if-exists=.env api/index.js"
   },
   "dependencies": {
+    "cors": "^2.8.5",
     "express": "^4.21.1",
-    "cors": "^2.8.5"
+    "firebase": "^12.17.1",
+    "firebase-admin": "^14.2.0"
   }
 }
