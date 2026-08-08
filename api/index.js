@@ -177,7 +177,8 @@ const swaggerSpec = {
                                 name: { type: 'string' },
                                 pases: { type: 'number' },
                                 confirmados: { type: 'number', nullable: true },
-                                status: { type: 'string', enum: ['pending', 'confirmed'] }
+                                status: { type: 'string', enum: ['pending', 'confirmed'] },
+                                arrived: { type: 'boolean' }
                               }
                             }
                           }
@@ -500,7 +501,7 @@ app.get('/mesas', (req, res) => {
     const mesa = i + 1;
     const familias = guests
       .filter(g => g.table === mesa)
-      .map(g => ({ id: g.id, name: g.name, pases: g.count, confirmados: g.attendingCount, status: g.status }));
+      .map(g => ({ id: g.id, name: g.name, pases: g.count, confirmados: g.attendingCount, status: g.status, arrived: g.arrived }));
     return { mesa, familias };
   });
   res.json({ data: mesas });
