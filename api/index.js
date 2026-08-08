@@ -60,8 +60,11 @@ const swaggerSpec = {
     '/guests': {
       get: {
         tags: ['guests'],
-        summary: 'Obtener familias pendientes de confirmar',
-        description: 'Devuelve solo las familias cuyo status no es "confirmed" (las ya confirmadas se excluyen del listado)',
+        summary: 'Obtener familias pendientes de confirmar (o confirmadas/todas con ?status=)',
+        description: 'Sin parámetros, devuelve solo las familias cuyo status no es "confirmed". Usa ?status=confirmed para ver únicamente las ya confirmadas, o ?status=all para verlas todas. Cada familia trae count (pases invitados) y attendingCount (pases realmente confirmados) para poder comparar.',
+        parameters: [
+          { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['pending', 'confirmed', 'all'] } }
+        ],
         responses: {
           200: {
             description: 'OK',
@@ -149,7 +152,7 @@ const swaggerSpec = {
       get: {
         tags: ['mesas'],
         summary: 'Listar las 24 mesas con las familias asignadas',
-        description: 'Devuelve las 24 mesas fijas del salón; cada una incluye las familias (nombre y pases) asignadas mediante el campo table de cada invitado',
+        description: 'Devuelve las 24 mesas fijas del salón; cada una incluye las familias asignadas mediante el campo table de cada invitado, con pases (invitados) y confirmados (attendingCount) para comparar cuántos de los invitados realmente confirmaron',
         responses: {
           200: {
             description: 'OK',
@@ -171,7 +174,9 @@ const swaggerSpec = {
                               properties: {
                                 id: { type: 'string' },
                                 name: { type: 'string' },
-                                pases: { type: 'number' }
+                                pases: { type: 'number' },
+                                confirmados: { type: 'number', nullable: true },
+                                status: { type: 'string', enum: ['pending', 'confirmed'] }
                               }
                             }
                           }
@@ -342,8 +347,16 @@ app.get('/', (req, res) => {
 
 // API CRUD
 app.get('/guests', (req, res) => {
-  const pending = guests.filter(g => g.status !== 'confirmed').map(withWhatsAppLink);
-  res.json({ data: pending, total: pending.length, limit: pending.length, skip: 0 });
+  let resultado;
+  if (req.query.status === 'confirmed') {
+    resultado = guests.filter(g => g.status === 'confirmed');
+  } else if (req.query.status === 'all') {
+    resultado = guests;
+  } else {
+    resultado = guests.filter(g => g.status !== 'confirmed');
+  }
+  const data = resultado.map(withWhatsAppLink);
+  res.json({ data, total: data.length, limit: data.length, skip: 0 });
 });
 
 app.get('/guests/:id', (req, res) => {
@@ -486,7 +499,7 @@ app.get('/mesas', (req, res) => {
     const mesa = i + 1;
     const familias = guests
       .filter(g => g.table === mesa)
-      .map(g => ({ id: g.id, name: g.name, pases: g.count }));
+      .map(g => ({ id: g.id, name: g.name, pases: g.count, confirmados: g.attendingCount, status: g.status }));
     return { mesa, familias };
   });
   res.json({ data: mesas });
