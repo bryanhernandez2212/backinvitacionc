@@ -322,6 +322,23 @@ const swaggerSpec = {
         }
       }
     },
+    '/familias/export': {
+      get: {
+        tags: ['resumen'],
+        summary: 'Descargar en CSV el listado global de todas las familias',
+        description: 'Todas las familias (tipo="familia"), sin filtrar por status: incluye confirmadas y pendientes. Devuelve un archivo familias.csv descargable (Content-Type text/csv, Content-Disposition attachment) en vez de JSON. Incluye BOM UTF-8 para que Excel abra bien acentos y "ñ". Columnas: id, tipo, name, count, table, attendingCount, status, arrived, telefono, whatsappLink, createdAt, updatedAt.',
+        responses: {
+          200: {
+            description: 'Archivo CSV',
+            content: {
+              'text/csv': {
+                schema: { type: 'string', format: 'binary' }
+              }
+            }
+          }
+        }
+      }
+    },
     '/amigos': {
       post: {
         tags: ['amigos'],
@@ -696,6 +713,15 @@ app.get('/pendientes/export', withErrorHandling(async (req, res) => {
   const csv = guestsToCsv(pendientes);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="pendientes.csv"');
+  res.send(csv);
+}));
+
+app.get('/familias/export', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
+  const familias = all.filter(g => g.tipo === 'familia').map(withWhatsAppLink);
+  const csv = guestsToCsv(familias);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="familias.csv"');
   res.send(csv);
 }));
 
