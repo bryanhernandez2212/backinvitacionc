@@ -33,8 +33,6 @@ const withErrorHandling = (fn) => async (req, res) => {
   }
 };
 
-const TOTAL_MESAS = 24;
-
 const TWILIO_ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID;
 const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN;
 const TWILIO_WHATSAPP_FROM = process.env.TWILIO_WHATSAPP_FROM; // ej. 'whatsapp:+14155238886'
@@ -134,7 +132,7 @@ const swaggerSpec = {
                 properties: {
                   name: { type: 'string' },
                   count: { type: 'number' },
-                  table: { type: 'number', minimum: 1, maximum: 24, description: 'Número de mesa asignada (1-24)' },
+                  table: { type: 'number', minimum: 1, description: 'Número de mesa asignada (cualquier entero positivo, sin límite superior fijo)' },
                   telefono: { type: 'string', description: 'Teléfono de contacto para el envío del link de invitación por mensaje masivo' }
                 }
               }
@@ -143,7 +141,7 @@ const swaggerSpec = {
         },
         responses: {
           201: { description: 'Creado' },
-          400: { description: 'table fuera de rango (debe ser 1-24)' }
+          400: { description: 'table inválida (debe ser un entero mayor o igual a 1)' }
         }
       }
     },
@@ -188,8 +186,8 @@ const swaggerSpec = {
     '/mesas': {
       get: {
         tags: ['mesas'],
-        summary: 'Listar las 24 mesas con las familias asignadas',
-        description: 'Devuelve las 24 mesas fijas del salón; cada una incluye las familias asignadas mediante el campo table de cada invitado, con pases (invitados) y confirmados (attendingCount) para comparar cuántos de los invitados realmente confirmaron',
+        summary: 'Listar las mesas en uso con las familias asignadas',
+        description: 'Devuelve únicamente los números de mesa que ya tienen al menos un invitado asignado (vía el campo table), ordenados ascendentemente; no hay un total fijo de mesas. Cada una incluye las familias asignadas, con pases (invitados) y confirmados (attendingCount) para comparar cuántos de los invitados realmente confirmaron',
         responses: {
           200: {
             description: 'OK',
@@ -505,8 +503,8 @@ app.get('/guests/:id', withErrorHandling(async (req, res) => {
 app.post('/guests', withErrorHandling(async (req, res) => {
   const tableProvided = req.body.table !== undefined && req.body.table !== null && req.body.table !== '';
   const table = tableProvided ? parseInt(req.body.table) : null;
-  if (tableProvided && (!Number.isInteger(table) || table < 1 || table > TOTAL_MESAS)) {
-    return res.status(400).json({ error: `table debe ser un número entero entre 1 y ${TOTAL_MESAS}` });
+  if (tableProvided && (!Number.isInteger(table) || table < 1)) {
+    return res.status(400).json({ error: 'table debe ser un número entero mayor o igual a 1' });
   }
   const guest = {
     name: req.body.name,
@@ -620,8 +618,8 @@ app.patch('/guests/:id', withErrorHandling(async (req, res) => {
   if (!doc.exists) return res.status(404).json({ error: 'Not found' });
   if (req.body.table !== undefined && req.body.table !== null && req.body.table !== '') {
     const table = parseInt(req.body.table);
-    if (!Number.isInteger(table) || table < 1 || table > TOTAL_MESAS) {
-      return res.status(400).json({ error: `table debe ser un número entero entre 1 y ${TOTAL_MESAS}` });
+    if (!Number.isInteger(table) || table < 1) {
+      return res.status(400).json({ error: 'table debe ser un número entero mayor o igual a 1' });
     }
   }
   const updates = { ...req.body };
@@ -635,8 +633,8 @@ app.patch('/guests/:id', withErrorHandling(async (req, res) => {
 
 app.get('/mesas', withErrorHandling(async (req, res) => {
   const all = await getAllGuests();
-  const mesas = Array.from({ length: TOTAL_MESAS }, (_, i) => {
-    const mesa = i + 1;
+  const numerosDeMesa = [...new Set(all.filter(g => g.table != null).map(g => g.table))].sort((a, b) => a - b);
+  const mesas = numerosDeMesa.map(mesa => {
     const familias = all
       .filter(g => g.table === mesa)
       .map(g => ({ id: g.id, name: g.name, pases: g.count, confirmados: g.attendingCount, status: g.status, arrived: g.arrived }));
