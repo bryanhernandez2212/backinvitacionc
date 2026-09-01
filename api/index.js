@@ -97,9 +97,10 @@ const swaggerSpec = {
       get: {
         tags: ['guests'],
         summary: 'Obtener familias pendientes de confirmar (o confirmadas/todas con ?status=)',
-        description: 'Sin parámetros, devuelve solo las familias cuyo status no es "confirmed". Usa ?status=confirmed para ver únicamente las ya confirmadas, o ?status=all para verlas todas. Cada familia trae count (pases invitados) y attendingCount (pases realmente confirmados) para poder comparar.',
+        description: 'Sin parámetros, devuelve solo los invitados (familias y amigos) cuyo status no es "confirmed". Usa ?status=confirmed para ver únicamente los ya confirmados, o ?status=all para verlos todos. Usa ?tipo=familia para quedarte solo con familias (útil para poblar un select de "elegir familia a confirmar" sin que aparezcan las que ya confirmaron, ni los amigos). Cada familia trae count (pases invitados) y attendingCount (pases realmente confirmados) para poder comparar.',
         parameters: [
-          { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['pending', 'confirmed', 'all'] } }
+          { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['pending', 'confirmed', 'all'] } },
+          { name: 'tipo', in: 'query', required: false, schema: { type: 'string', enum: ['familia', 'amigo'] } }
         ],
         responses: {
           200: {
@@ -487,6 +488,9 @@ app.get('/guests', withErrorHandling(async (req, res) => {
     resultado = all;
   } else {
     resultado = all.filter(g => g.status !== 'confirmed');
+  }
+  if (req.query.tipo === 'familia' || req.query.tipo === 'amigo') {
+    resultado = resultado.filter(g => g.tipo === req.query.tipo);
   }
   const data = resultado.map(withWhatsAppLink);
   res.json({ data, total: data.length, limit: data.length, skip: 0 });
