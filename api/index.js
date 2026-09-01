@@ -58,6 +58,7 @@ function withWhatsAppLink(guest) {
 }
 
 const PENDIENTES_CSV_COLUMNS = ['id', 'tipo', 'name', 'count', 'table', 'attendingCount', 'status', 'arrived', 'telefono', 'whatsappLink', 'createdAt', 'updatedAt'];
+const FAMILIAS_CSV_COLUMNS = ['name', 'status', 'telefono'];
 
 function toCsvValue(value) {
   if (value === null || value === undefined) return '';
@@ -65,10 +66,10 @@ function toCsvValue(value) {
   return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
 }
 
-function guestsToCsv(guests) {
-  const lines = [PENDIENTES_CSV_COLUMNS.join(',')];
+function guestsToCsv(guests, columns = PENDIENTES_CSV_COLUMNS) {
+  const lines = [columns.join(',')];
   for (const g of guests) {
-    lines.push(PENDIENTES_CSV_COLUMNS.map(col => toCsvValue(g[col])).join(','));
+    lines.push(columns.map(col => toCsvValue(g[col])).join(','));
   }
   return '﻿' + lines.join('\n');
 }
@@ -326,7 +327,7 @@ const swaggerSpec = {
       get: {
         tags: ['resumen'],
         summary: 'Descargar en CSV el listado global de todas las familias',
-        description: 'Todas las familias (tipo="familia"), sin filtrar por status: incluye confirmadas y pendientes. Devuelve un archivo familias.csv descargable (Content-Type text/csv, Content-Disposition attachment) en vez de JSON. Incluye BOM UTF-8 para que Excel abra bien acentos y "ñ". Columnas: id, tipo, name, count, table, attendingCount, status, arrived, telefono, whatsappLink, createdAt, updatedAt.',
+        description: 'Todas las familias (tipo="familia"), sin filtrar por status: incluye confirmadas y pendientes. Devuelve un archivo familias.csv descargable (Content-Type text/csv, Content-Disposition attachment) en vez de JSON. Incluye BOM UTF-8 para que Excel abra bien acentos y "ñ". Columnas: name, status, telefono.',
         responses: {
           200: {
             description: 'Archivo CSV',
@@ -719,7 +720,7 @@ app.get('/pendientes/export', withErrorHandling(async (req, res) => {
 app.get('/familias/export', withErrorHandling(async (req, res) => {
   const all = await getAllGuests();
   const familias = all.filter(g => g.tipo === 'familia').map(withWhatsAppLink);
-  const csv = guestsToCsv(familias);
+  const csv = guestsToCsv(familias, FAMILIAS_CSV_COLUMNS);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="familias.csv"');
   res.send(csv);
