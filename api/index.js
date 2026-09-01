@@ -59,6 +59,22 @@ function withWhatsAppLink(guest) {
   return { ...guest, whatsappLink: buildWhatsAppLink(guest) };
 }
 
+const PENDIENTES_CSV_COLUMNS = ['id', 'tipo', 'name', 'count', 'table', 'attendingCount', 'status', 'arrived', 'telefono', 'whatsappLink', 'createdAt', 'updatedAt'];
+
+function toCsvValue(value) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
+function guestsToCsv(guests) {
+  const lines = [PENDIENTES_CSV_COLUMNS.join(',')];
+  for (const g of guests) {
+    lines.push(PENDIENTES_CSV_COLUMNS.map(col => toCsvValue(g[col])).join(','));
+  }
+  return '﻿' + lines.join('\n');
+}
+
 const swaggerSpec = {
   openapi: '3.0.0',
   info: {
@@ -247,6 +263,60 @@ const swaggerSpec = {
                     totalPersonasConfirmadas: { type: 'number' }
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    '/pendientes': {
+      get: {
+        tags: ['resumen'],
+        summary: 'Listar todos los invitados sin confirmar (familias y amigos) con todos sus datos',
+        description: 'Devuelve, con todos sus campos (incluyendo whatsappLink), a todos los invitados con status distinto de "confirmed" sin importar el tipo. Incluye tanto familias como amigos en un solo listado (data/total), y además los mismos registros separados por tipo (familias.data/familias.total y amigos.data/amigos.total) para que el front pueda mostrarlos por separado sin tener que filtrar client-side.',
+        responses: {
+          200: {
+            description: 'OK',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    data: { type: 'array', items: { type: 'object' } },
+                    total: { type: 'number' },
+                    familias: {
+                      type: 'object',
+                      properties: {
+                        data: { type: 'array', items: { type: 'object' } },
+                        total: { type: 'number' }
+                      }
+                    },
+                    amigos: {
+                      type: 'object',
+                      properties: {
+                        data: { type: 'array', items: { type: 'object' } },
+                        total: { type: 'number' }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    '/pendientes/export': {
+      get: {
+        tags: ['resumen'],
+        summary: 'Descargar en CSV el listado de invitados sin confirmar (familias y amigos)',
+        description: 'Mismo criterio que GET /pendientes (status distinto de "confirmed", familias y amigos juntos), pero devuelve un archivo pendientes.csv descargable (Content-Type text/csv, Content-Disposition attachment) en vez de JSON. Incluye BOM UTF-8 para que Excel abra bien acentos y "ñ". Columnas: id, tipo, name, count, table, attendingCount, status, arrived, telefono, whatsappLink, createdAt, updatedAt.',
+        responses: {
+          200: {
+            description: 'Archivo CSV',
+            content: {
+              'text/csv': {
+                schema: { type: 'string', format: 'binary' }
               }
             }
           }
@@ -603,6 +673,28 @@ app.get('/resumen', withErrorHandling(async (req, res) => {
     },
     totalPersonasConfirmadas: pasesConfirmados + amigosConfirmados.length
   });
+}));
+
+app.get('/pendientes', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
+  const pendientes = all.filter(g => g.status !== 'confirmed').map(withWhatsAppLink);
+  const familias = pendientes.filter(g => g.tipo === 'familia');
+  const amigos = pendientes.filter(g => g.tipo === 'amigo');
+  res.json({
+    data: pendientes,
+    total: pendientes.length,
+    familias: { data: familias, total: familias.length },
+    amigos: { data: amigos, total: amigos.length }
+  });
+}));
+
+app.get('/pendientes/export', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
+  const pendientes = all.filter(g => g.status !== 'confirmed').map(withWhatsAppLink);
+  const csv = guestsToCsv(pendientes);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="pendientes.csv"');
+  res.send(csv);
 }));
 
 app.delete('/guests/:id', withErrorHandling(async (req, res) => {
