@@ -309,8 +309,8 @@ const swaggerSpec = {
     '/pendientes/export': {
       get: {
         tags: ['resumen'],
-        summary: 'Descargar en CSV el listado de invitados sin confirmar (familias y amigos)',
-        description: 'Mismo criterio que GET /pendientes (status distinto de "confirmed", familias y amigos juntos), pero devuelve un archivo pendientes.csv descargable (Content-Type text/csv, Content-Disposition attachment) en vez de JSON. Incluye BOM UTF-8 para que Excel abra bien acentos y "ñ". Columnas: id, tipo, name, count, table, attendingCount, status, arrived, telefono, whatsappLink, createdAt, updatedAt.',
+        summary: 'Descargar en CSV el listado de familias sin confirmar',
+        description: 'Mismo criterio que GET /pendientes pero solo familias (tipo="familia"), status distinto de "confirmed". Devuelve un archivo pendientes.csv descargable (Content-Type text/csv, Content-Disposition attachment) en vez de JSON. Incluye BOM UTF-8 para que Excel abra bien acentos y "ñ". Columnas: id, tipo, name, count, table, attendingCount, status, arrived, telefono, whatsappLink, createdAt, updatedAt.',
         responses: {
           200: {
             description: 'Archivo CSV',
@@ -690,7 +690,7 @@ app.get('/pendientes', withErrorHandling(async (req, res) => {
 
 app.get('/pendientes/export', withErrorHandling(async (req, res) => {
   const all = await getAllGuests();
-  const pendientes = all.filter(g => g.status !== 'confirmed').map(withWhatsAppLink);
+  const pendientes = all.filter(g => g.status !== 'confirmed' && g.tipo === 'familia').map(withWhatsAppLink);
   const csv = guestsToCsv(pendientes);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="pendientes.csv"');
