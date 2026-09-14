@@ -89,7 +89,8 @@ const swaggerSpec = {
     { name: 'mesas', description: 'Consulta de mesas y familias asignadas' },
     { name: 'mensajes', description: 'Envío masivo de invitaciones por WhatsApp' },
     { name: 'amigos', description: 'Confirmación de asistencia de amigos (invitados individuales sin mesa)' },
-    { name: 'resumen', description: 'Conteos y totales para el panel de recepción' }
+    { name: 'resumen', description: 'Conteos y totales para el panel de recepción' },
+    { name: 'segundo-dia', description: 'Familias confirmadas que también asisten al segundo día' }
   ],
   paths: {
     '/guests': {
@@ -390,6 +391,57 @@ const swaggerSpec = {
         }
       }
     },
+    '/guests/{id}/segundo-dia': {
+      post: {
+        tags: ['segundo-dia'],
+        summary: 'Agregar una familia confirmada al segundo día',
+        description: 'Marca (segundoDia=true) a una familia ya existente y con status="confirmed" como asistente también del segundo día. Falla con 400 si el guest no es tipo="familia" o si no está confirmada.',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } }
+        ],
+        responses: {
+          200: { description: 'OK' },
+          400: { description: 'El guest no es una familia confirmada' },
+          404: { description: 'No encontrado' }
+        }
+      },
+      delete: {
+        tags: ['segundo-dia'],
+        summary: 'Quitar una familia del segundo día',
+        description: 'Marca segundoDia=false. No elimina el registro de la familia, solo su participación en el segundo día.',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } }
+        ],
+        responses: {
+          200: { description: 'OK' },
+          404: { description: 'No encontrado' }
+        }
+      }
+    },
+    '/segundo-dia': {
+      get: {
+        tags: ['segundo-dia'],
+        summary: 'Listar familias del segundo día y sus totales',
+        description: 'Devuelve las familias (tipo="familia") con segundoDia=true, junto con el total de familias y el total de invitados (attendingCount, o count si no hay attendingCount capturado).',
+        responses: {
+          200: {
+            description: 'OK',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    data: { type: 'array', items: { type: 'object' } },
+                    total: { type: 'number' },
+                    totalInvitados: { type: 'number' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     '/amigos/confirmar': {
       post: {
         tags: ['amigos'],
@@ -533,6 +585,7 @@ app.post('/guests', withErrorHandling(async (req, res) => {
     attendingCount: req.body.attendingCount || null,
     telefono: req.body.telefono || null,
     tipo: 'familia',
+    segundoDia: false,
     createdAt: new Date().toISOString()
   };
   const docRef = await guestsCollection.add(guest);
@@ -649,6 +702,31 @@ app.patch('/guests/:id', withErrorHandling(async (req, res) => {
   res.json(withWhatsAppLink({ id: updatedDoc.id, ...updatedDoc.data() }));
 }));
 
+app.post('/guests/:id/segundo-dia', withErrorHandling(async (req, res) => {
+  const docRef = guestsCollection.doc(req.params.id);
+  const doc = await docRef.get();
+  if (!doc.exists) return res.status(404).json({ error: 'Not found' });
+  const guest = doc.data();
+  if (guest.tipo !== 'familia') {
+    return res.status(400).json({ error: 'Solo las familias pueden agregarse al segundo día' });
+  }
+  if (guest.status !== 'confirmed') {
+    return res.status(400).json({ error: 'Solo familias confirmadas pueden agregarse al segundo día' });
+  }
+  await docRef.update({ segundoDia: true, updatedAt: new Date().toISOString() });
+  const updatedDoc = await docRef.get();
+  res.json(withWhatsAppLink({ id: updatedDoc.id, ...updatedDoc.data() }));
+}));
+
+app.delete('/guests/:id/segundo-dia', withErrorHandling(async (req, res) => {
+  const docRef = guestsCollection.doc(req.params.id);
+  const doc = await docRef.get();
+  if (!doc.exists) return res.status(404).json({ error: 'Not found' });
+  await docRef.update({ segundoDia: false, updatedAt: new Date().toISOString() });
+  const updatedDoc = await docRef.get();
+  res.json(withWhatsAppLink({ id: updatedDoc.id, ...updatedDoc.data() }));
+}));
+
 app.get('/mesas', withErrorHandling(async (req, res) => {
   const all = await getAllGuests();
   const numerosDeMesa = [...new Set(all.filter(g => g.table != null).map(g => g.table))].sort((a, b) => a - b);
@@ -693,6 +771,18 @@ app.get('/resumen', withErrorHandling(async (req, res) => {
     },
     totalPersonasConfirmadas: pasesConfirmados + amigosConfirmados.length
   });
+}));
+
+app.get('/segundo-dia', withErrorHandling(async (req, res) => {
+  const all = await getAllGuests();
+  const familias = all
+    .filter(g => g.tipo === 'familia' && g.segundoDia === true)
+    .map(withWhatsAppLink);
+  const totalInvitados = familias.reduce(
+    (suma, g) => suma + (g.attendingCount != null ? g.attendingCount : g.count),
+    0
+  );
+  res.json({ data: familias, total: familias.length, totalInvitados });
 }));
 
 app.get('/pendientes', withErrorHandling(async (req, res) => {
